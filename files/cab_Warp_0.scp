@@ -1,0 +1,64 @@
+---------------------------------------------------------------------------------------------
+-- WARP_0 : secret study (mod): copy of Warp_4 with own panorama, no items
+---------------------------------------------------------------------------------------------
+WARP_0=
+{
+	Initialize = function()
+
+		InitGranitHouse(WARP_0.this)
+		SetVisibleItem("cc1",0)
+		SetVisibleItem("co1",0)
+		SetVisibleItem("cs1",0)
+		SetVisibleItem("gr1",0)
+		SetVisibleItem("ma1",0)
+		SetVisibleItem("me1",0)
+		SetVisibleItem("mh1",0)
+		SetVisibleItem("pa1",0)
+		SetVisibleItem("pd1",0)
+		SetVisibleItem("ph1",0)
+		SetVisibleItem("pl1",0)
+		SetVisibleItem("r11",0)
+		SetVisibleItem("ra1",0)
+		SetVisibleItem("sh1",0)
+		SetVisibleItem("to1",0)
+		SetVisibleItem("tp1",0)
+		SetVisibleItem("vz1",0)
+
+	end,
+
+	UnInitialize = function ()
+	end,
+
+	Update = function ( Time )
+		JV3Update(WARP_0.this,Time)
+	end,
+
+	ZoneClicNotify = function ( Name, bFocus, bClic )
+
+		if ( Name == "ZoomCanon" or Name == "ZoomNotePile" or Name == "ZoomNoteNemo" or Name == "TigeEtTubeZinc" )
+		then
+			JV3CursorToSet = -1
+			return 0
+		end
+		if ( Name == "TasDObus" ) then Name = "ZoomCarteIle" end
+		return ZoneClicNotifyW3W4(WARP_0.this,Name,bFocus,bClic)
+
+	end,
+
+	SoundNotify = function ( Name, bLoop, bEnd )
+		DefaultSoundNotify( WARP_0.this, Name, bLoop, bEnd )
+	end,
+
+	SpriteAnimNotify = function ( SpriteName, AnimName, bStart, bLoop, bEnd )
+	end,
+
+	SpriteNotify = function ( SpriteName, bFocus, bClic )
+	end,
+
+	ActionNotify = function ( ItemName, Action, pUser, Arg )
+	end,
+
+	WidgetNotify = function( WidgetName, ActionName, ItemName, Argument )
+	end,
+
+}

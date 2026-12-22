@@ -1,0 +1,182 @@
+---------------------------------------------------------------------------------------------
+-- rtmi1_skip.scp  -  Esc skips the current voice-off line or comic (BD) in RTMI 1 (Lua 4.0)
+-- DRAFT, NOT TESTED IN GAME.  Keep this file ASCII (cp1252).
+--
+-- Part 1 gives Lua no key or click polling (no IsSpacePressed / GetInputEvent in Game.exe).
+-- The only key that reaches the scripts is Esc, because Esc opens the in-game menu and the
+-- menu is built by Lua (MENUSINTERFACE.Update, MenusInterface.scp:17).  So:
+--   Esc while a line or a comic is running  ->  menu is closed again at once (same code as
+--   the "Retour" button, MenusInterface.scp:444-460) and the line / comic is ended through
+--   the path the engine uses at its natural end:
+--     voice-off : StopDialog() (= CloseVoixOff, GLOBAL.scp:800) and then the warp's
+--                 SoundNotify(Name,0,1) with Name = sGlobalDialName (the text id string,
+--                 GLOBAL.scp:786-797) -> DefaultSoundNotify (GLOBAL.scp:335) resets
+--                 sGlobalDialog and runs the follow-up (e.g. Name "724" -> act 3 + BDp_26).
+--                 A wrapper on DefaultSoundNotify drops the engine's late duplicate.
+--     comic     : SendCommandInterface("ComicsEnd",bd) - exactly what INTERFACE.ActionNotify
+--                 does at the natural end (interface.scp:127-129); chained comics
+--                 (ComicsInterface.scp:43-56, BDp_26 -> BDp_27) still start.
+--     video     : 3 videos only (intro, outro, demo); no StopVideo in Lua - engine skip only.
+--   Esc with nothing running -> normal menu.  Second Esc on the same line is ignored for 0.5 s.
+--   Option SKIP_ESC = 0 turns the feature off (e.g. from an Options button, see step 6).
+--
+-- INSTALL (datas\cd1\cmn_cmn.bf, folder SCP\):
+--   1. add SCP\rtmi1_skip.scp and SCP\rtmi1_hotspot_data.scp (warp-table names)
+--   2. GLOBAL.scp after line 647 (nautilus include), after rtmi1_hotspots if used:
+--          SendCommand( "include", "scp\\rtmi1_skip.scp" )
+--   3. interface.scp:17        INTERFACE.Update       first line:  SkipUpdate()
+--      ComicsInterface.scp:17  COMICSINTERFACE.Update first line:  SkipUpdate()
+--   4. MenusInterface.scp:20, first line inside   if(bStart==1) then   :
+--          if ( nMenu == 2 and SkipOnMenuOpen() == 1 ) then bStart = 0 return end
+--   5. interface.scp:127-129, in the ComicsEnd branch before SendCommandInterface:
+--          SkipComicsEnded( ItemName )
+--   6. (optional) Options menu (nMenu==3): free slot y=238, e.g.
+--          SendCommandInterface("AddBouton2","BSkip spr\\i_bt_menu3.spr -1 338 238 9 1 -1 0 -2")
+--      and in its Clic handler (near ItemName == "BSubT", line 561):
+--          elseif( ItemName == "BSkip" ) then SKIP_ESC = 1 - SKIP_ESC
+--             SendCommand( "SetProfileVar", "nSkipEsc " .. tostring( SKIP_ESC ) )
+---------------------------------------------------------------------------------------------
+
+SKIP_ESC      = 1
+SKIP_END_WAIT = 2/10
+SKIP_MIN_GAP  = 1/2
+
+local sProf = SendCommand( "GetProfileVar", "nSkipEsc" )
+if ( sProf ~= nil and tonumber( sProf ) ~= nil ) then SKIP_ESC = tonumber( sProf ) end
+
+sSkipBD        = nil      -- comic on screen
+nSkipBDTime    = 0
+sSkipLine      = nil      -- id string of the last PlayDialog line
+nSkipRequest   = 0
+nSkipLast      = 0
+sSkipPendName  = nil      -- voice-off we stopped, waiting for its end notify
+nSkipPendTime  = 0
+nSkipGotEnd    = 0
+sSkipFaked     = nil      -- Name we notified ourselves (drop a later duplicate)
+nSkipFakedTime = 0
+nSkipInFake    = 0
+
+-- something skippable on screen?
+SkipIsBusy = function()
+
+	if ( sSkipBD ~= nil ) then return 1 end
+	if ( sGlobalDialog == "VoixOff" and sGlobalDialName ~= "" ) then return 1 end
+	return 0
+
+end
+
+-- from MENUSINTERFACE.Update when the Esc menu is being built (step 4)
+SkipOnMenuOpen = function()
+
+	if ( SKIP_ESC ~= 1 or SkipIsBusy() == 0 ) then return 0 end
+	if ( clock() - nSkipLast < SKIP_MIN_GAP ) then return 0 end
+	nSkipLast = clock()
+	nSkipRequest = 1
+
+	-- same as the "Retour" button (MenusInterface.scp:444-460)
+	StopSnd( "MusiqueInterface" )
+	StopPuzzle()
+	ResumePuzzle()
+	bInGame = 2
+	bJustSave = 0
+	return 1
+
+end
+
+-- per frame (step 3)
+SkipUpdate = function()
+
+	local now = clock()
+
+	if ( sSkipBD ~= nil and now - nSkipBDTime > 180 ) then sSkipBD = nil end
+
+	-- the voice-off we stopped did not report its end: report it like the engine would
+	if ( sSkipPendName ~= nil and now - nSkipPendTime > SKIP_END_WAIT )
+	then
+		local sName = sSkipPendName
+		sSkipPendName = nil
+		if ( nSkipGotEnd == 0 )
+		then
+			sSkipFaked = sName
+			nSkipFakedTime = now
+			local W = getglobal( SkipCurWarpName() )
+			nSkipInFake = 1
+			if ( type(W) == "table" and W.SoundNotify ~= nil )
+			then
+				W.SoundNotify( sName, 0, 1 )           -- warp -> DefaultSoundNotify
+			else
+				DefaultSoundNotify( nil, sName, 0, 1 )
+			end
+			nSkipInFake = 0
+		end
+	end
+
+	if ( nSkipRequest == 0 ) then return end
+	nSkipRequest = 0
+
+	if ( sSkipBD ~= nil )
+	then
+		-- the direct call below does not pass through INTERFACE.ActionNotify, so run its hooks here
+		local bd = sSkipBD
+		sSkipBD = nil
+		if ( StageComicsEnded ~= nil ) then StageComicsEnded( bd ) end      -- stage save also after a skipped comic
+		SendCommandInterface( "ComicsEnd", bd )     -- = interface.scp:129
+	elseif ( sGlobalDialog == "VoixOff" and sGlobalDialName ~= "" )
+	then
+		sSkipPendName = sGlobalDialName
+		nSkipPendTime = now
+		nSkipGotEnd = 0
+		StopDialog()
+	end
+
+end
+
+-- step 5
+SkipComicsEnded = function( ItemName )
+
+	if ( ItemName == sSkipBD ) then sSkipBD = nil end
+
+end
+
+SkipCurWarpName = function()
+
+	local d = GetCurDecorName()
+	local s = GetCurSceneName()
+	if ( tHLData ~= nil and tHLData[d] ~= nil and tHLData[d][s] ~= nil ) then return tHLData[d][s].script end
+	return strupper( s )
+
+end
+
+---------------------------------------------------------------------------------------------
+-- wrappers (installed once)
+---------------------------------------------------------------------------------------------
+if ( SKIP_Orig_SendCommand == nil )
+then
+	SKIP_Orig_SendCommand = SendCommand
+	SendCommand = function( ... )
+		if ( arg[1] == "PlayComics" )
+		then
+			sSkipBD = arg[2]
+			nSkipBDTime = clock()
+		end
+		return call( SKIP_Orig_SendCommand, arg )
+	end
+
+	SKIP_Orig_PlayDialog = PlayDialog
+	PlayDialog = function( ... )
+		sSkipLine = tostring( arg[3] )
+		return call( SKIP_Orig_PlayDialog, arg )
+	end
+
+	-- every warp SoundNotify ends here; drop the engine's late duplicate of a faked end
+	SKIP_Orig_DefaultSoundNotify = DefaultSoundNotify
+	DefaultSoundNotify = function( pWarp, Name, bLoop, bEnd )
+		if ( sSkipPendName ~= nil and Name == sSkipPendName ) then nSkipGotEnd = 1 end
+		if ( nSkipInFake == 0 and sSkipFaked ~= nil and Name == sSkipFaked )
+		then
+			sSkipFaked = nil
+			if ( clock() - nSkipFakedTime < 5 ) then return end
+		end
+		return SKIP_Orig_DefaultSoundNotify( pWarp, Name, bLoop, bEnd )
+	end
+end

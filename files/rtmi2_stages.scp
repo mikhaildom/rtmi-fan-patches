@@ -1,0 +1,108 @@
+---------------------------------------------------------------------------------------------
+-- rtmi2_stages.scp  -  a separate save slot for every story stage in RTMI 2 (Lua 4.0)
+-- Keep this file ASCII (cp1252); Russian text is written as cp1251 \ddd escapes.
+--
+-- A stage = a comic (SCP\BDs\BD_NN*.scp).  When the last comic of a chain has ended and the
+-- player is free again (no comic, no dialogue, no video for 1.5 s), the game is saved for the
+-- current avatar into a slot named "Etap NN - <time>".  A slot of this avatar with that stage
+-- is overwritten, otherwise a new slot is appended (index = count + 1, as SetSaveList does).
+-- The save itself goes through INTERFACE.SaveGame( idx, 1 ) (GamePreSave, warp state backup,
+-- SaveGameSavUserdata); only its name is changed, by a short override of GetSaveTime.
+--
+-- INSTALL (datas\cd2\cmn_cmn.bf, folder SCP\):
+--   GLOBAL.scp after the iphone include:  SendCommand( "include", "SCP\\rtmi2_stages.scp")
+--   GLOBAL.scp  GameUpdate first line:     StageUpdate()
+--   INTERFACE.scp  before SendCommandInterface("ComicsEnd",ItemName):  StageComicsEnded( ItemName )
+---------------------------------------------------------------------------------------------
+
+STAGE_ON    = 1
+STAGE_WAIT  = 3/2
+STAGE_WORD  = "\221\242\224\239 "      -- cp1251 "Etap" in Cyrillic
+
+STAGE_IZ    = " \232\231 "              -- cp1251 " iz " (of)
+STAGE_LIST  = "01 02 03 04 05 06 08 09 10 11 12 13 16 17 18 19 20 21 22 23 24 26 27 28 29 30 31 32 33 34 35 36 59"
+STAGE_TOTAL = 33
+tStageRank  = {}
+local nR = 0
+local nPos = 1
+while ( nPos <= strlen( STAGE_LIST ) )
+do
+	nR = nR + 1
+	tStageRank[ strsub( STAGE_LIST, nPos, nPos + 1 ) ] = nR
+	nPos = nPos + 3
+end
+
+sStageBD      = nil
+sStagePending = nil
+nStageTime    = 0
+
+local sProf = SendCommand( "GetProfileVar", "nStageSaves" )
+if ( sProf ~= nil and tonumber( sProf ) ~= nil ) then STAGE_ON = tonumber( sProf ) end
+
+StageNumber = function( sPath )
+	if ( sPath == nil ) then return nil end
+	local a, b, n = strfind( tostring( sPath ), "[Bb][Dd]_(%d+)" )
+	return n
+end
+
+StageComicsEnded = function( ItemName )
+	sStageBD = nil
+	local n = StageNumber( ItemName )
+	if ( n ~= nil )
+	then
+		sStagePending = n
+		nStageTime = clock()
+	end
+end
+
+StageBusy = function()
+	if ( sStageBD ~= nil ) then return 1 end
+	if ( GameIsInDialog ~= nil and GameIsInDialog() ~= 0 ) then return 1 end
+	if ( IsVideoPlaying ~= nil and IsVideoPlaying() == 1 ) then return 1 end
+	return 0
+end
+
+StageSave = function( n )
+	-- slot name: "Etap 8 iz 48 - <time>"  (stage counter; the load list reads as a diary)
+	local nRank = tStageRank[ n ]
+	if ( nRank == nil ) then nRank = tonumber( n ) end
+	local sLabel = STAGE_WORD .. nRank .. STAGE_IZ .. STAGE_TOTAL
+	UpdateTextSav( "" )
+	local i = 1
+	local nSlot = nil
+	while ( GetTextSav( i ) )
+	do
+		local s = GetTextSav( i )
+		if ( nSlot == nil and GetUserdataSav( i ) == nAvatar and strsub( s, 1, strlen( sLabel ) + 1 ) == sLabel .. " " ) then nSlot = i end
+		i = i + 1
+	end
+	if ( nSlot == nil ) then nSlot = i end
+	sStageName = sLabel .. " - " .. STAGE_Orig_GetSaveTime()
+	GetSaveTime = function() return sStageName end
+	INTERFACE.SaveGame( nSlot, 1 )
+	GetSaveTime = STAGE_Orig_GetSaveTime
+end
+
+-- per frame, from GameUpdate
+StageUpdate = function()
+	if ( STAGE_ON ~= 1 or sStagePending == nil ) then return end
+	if ( StageBusy() == 1 ) then nStageTime = clock() return end
+	if ( clock() - nStageTime < STAGE_WAIT ) then return end
+	local n = sStagePending
+	sStagePending = nil
+	StageSave( n )
+end
+
+if ( STAGE_Orig_SendCommand == nil )
+then
+	STAGE_Orig_GetSaveTime = GetSaveTime
+	STAGE_Orig_SendCommand = SendCommand
+	SendCommand = function( ... )
+		if ( arg[1] == "PlayComics" )
+		then
+			sStageBD = arg[2]
+			sStagePending = nil
+		end
+		return call( STAGE_Orig_SendCommand, arg )
+	end
+end
