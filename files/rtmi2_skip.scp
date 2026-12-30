@@ -1,6 +1,6 @@
 ---------------------------------------------------------------------------------------------
--- rtmi2_skip.scp  -  SPACE skips the current dialogue line or comic (BD) in RTMI 2 (Lua 4.0)
--- DRAFT, NOT TESTED IN GAME.  Keep this file ASCII (cp1252).
+-- rtmi2_skip.scp  -  SPACE skips the current dialogue line in RTMI 2 (Lua 4.0)
+-- Keep this file ASCII (cp1252).
 --
 -- Rule: never cut the script logic, only end the media EARLIER through the same path the
 -- engine uses at the natural end, so every callback still runs:
@@ -8,13 +8,9 @@
 --                   (dialmanager.scp:330) -> SendCommand("EndCurrentRetort",Name) -> engine sends
 --                   ActionNotify "EndRetort" -> DialActionNotify (dialmanager.scp:338) ->
 --                   GameDialRetort(...,bEnd=1) (GLOBAL.scp:2284: ClearText, sExecAfterVoiceOff,
---                   per-decor DialRetort) and the dial events.  Skip = stop the sound and call
---                   GameSoundNotify(...,bEnd=1) ourselves if the engine did not.
---   comic (BD)    : at its end the engine sends ActionNotify "ComicsEnd" to INTERFACE which calls
---                   SendCommandInterface("ComicsEnd",ItemName) (INTERFACE.scp:91-93); the warp
---                   handlers (e.g. Plage\Warp_6.scp:184) get "ComicsEnd" too.
---                   Skip method 1 = do what INTERFACE does; method 2 = ExitPuzzleComics +
---                   our own ComicsEnd dispatch to the warp script.
+--                   per-decor DialRetort) and the dial events.  Skip = StopDialog() and
+--                   SendCommand("EndCurrentRetort",id) ourselves if the engine did not.
+--   comic (BD)    : nothing to do, the engine shows the next picture on every press of SPACE.
 --   video (.ksv)  : no StopVideo exists in the Lua API (checked RTMI2.exe strings); the engine's
 --                   own skip (right click / Esc) already keeps state, because scripts wait with
 --                   IsVideoPlaying() == 0.  Nothing to do here.
@@ -29,13 +25,15 @@
 --        Interface\ComicsInterface.scp:17 COMICSINTERFACE.Update  first line:  SkipUpdate()
 --        dialmanager.scp:254 DialUpdate         first line:  SkipUpdate()   (Update of every dial script)
 --      (the warp Update may be paused while a comic is on screen - hence 3 places)
---
--- LEARN (once, DEVMODE=1): the log shows "SKIP dial end Name=... retort=..." for every line;
--- check that SkipSoundNameOf() returns the same Name.  Default guess: tostring(retort id).
 ---------------------------------------------------------------------------------------------
 
 -- settings
-SKIP_BD_METHOD    = 1        -- 1: SendCommandInterface("ComicsEnd",bd)  2: ExitPuzzleComics + own dispatch
+-- the engine replaces Lua's tostring: its own one accepts numbers only
+FanStr = function( s )
+	if ( s == nil ) then return "nil" end
+	return "" .. s
+end
+
 SKIP_ON_LEFTCLICK = 0        -- 1: left click also skips a line (NOT during subject choice)
 SKIP_MIN_GAP      = 4/10     -- seconds between two skips (avoid double skip)
 SKIP_END_WAIT     = 2/10     -- seconds to wait for the engine's own end notify before faking it
@@ -43,16 +41,11 @@ SKIP_END_WAIT     = 2/10     -- seconds to wait for the engine's own end notify 
 -- runtime
 sSkipBD         = nil        -- comic on screen (set by SendCommand wrapper)
 nSkipBDTime     = 0
-nSkipBDFake     = 0          -- time a fake ComicsEnd is due (method 2), 0 = none
-sSkipBDFakeName = ""
-nSkipLineOn     = 0          -- 1 between StartRetort and EndRetort
-sSkipRetort     = ""         -- Arg of last StartRetort
-sSkipSubject    = ""
 sSkipPendName   = nil        -- line sound we stopped, waiting for its end notify
 nSkipPendTime   = 0
-nSkipGotEnd     = 0
 nSkipLastSkip   = 0
 nSkipPrevSpace  = 0
+nFanSpace       = 0          -- 1 = unused press of SPACE, taken by HLUpdate
 nSkipPrevClick  = 0
 
 ---------------------------------------------------------------------------------------------
@@ -70,22 +63,15 @@ SkipUpdate = function()
 	then
 		local sName = sSkipPendName
 		sSkipPendName = nil
-		if ( nSkipGotEnd == 0 and nSkipLineOn == 1 )
+		if ( SkipLineRuns() == 1 and FanStr( SendCommand( "CurrentRetort", "" ) ) == sName )
 		then
 			GameLog( "SKIP fake end of line " .. sName )
-			GameSoundNotify( SkipCurWarp(), sName, 0, 1 )     -- GLOBAL.scp:1492, calls DialSoundNotify
+			SendCommand( "EndCurrentRetort", sName )     -- = DialSoundNotify, dialmanager.scp:330
 		end
 	end
 
-	-- method 2: fake ComicsEnd, one frame later and only if the real one did not come
-	if ( nSkipBDFake ~= 0 and now > nSkipBDFake )
-	then
-		nSkipBDFake = 0
-		if ( sSkipBD ~= nil and sSkipBD == sSkipBDFakeName )
-		then
-			SkipDispatchComicsEnd( sSkipBDFakeName )
-		end
-	end
+	-- the "Black" screen reads SPACE itself; IsSpacePressed() reports one press only once
+	if ( GetCurDecorName() == "Black" and sSkipBD == nil and SkipLineRuns() == 0 ) then return end
 
 	-- input edges
 	local bSpace = IsSpacePressed()
@@ -101,25 +87,33 @@ SkipUpdate = function()
 
 	if ( bPress == 0 and ( SKIP_ON_LEFTCLICK == 0 or bClickPress == 0 ) ) then return end
 	if ( now - nSkipLastSkip < SKIP_MIN_GAP ) then return end
-	if ( GetCurDecorName() == "Black" and sSkipBD == nil and nSkipLineOn == 0 ) then return end  -- dead-end screen
 	if ( IsVideoPlaying() == 1 ) then return end                -- engine handles video skip
 
-	if ( sSkipBD ~= nil and bPress == 1 )
-	then
-		nSkipLastSkip = now
-		SkipBD()
-	elseif ( GameIsInDialog() == 1 and nSkipLineOn == 1 )
+	if ( sSkipBD ~= nil ) then return end                      -- a comic: the engine turns its pictures on SPACE itself
+
+	if ( SkipLineRuns() == 1 )
 	then
 		nSkipLastSkip = now
 		SkipLine()
+	elseif ( bPress == 1 )
+	then
+		nFanSpace = 1                      -- nothing to skip: give the press to rtmi2_hotspots.scp
 	end
+
+end
+
+-- a line is being spoken now (the engine answers "Running"; during a choice it does not)
+SkipLineRuns = function()
+
+	if ( GameIsInDialog() == 1 and SendCommand( "WhoHasToTalk", "" ) == "Running" ) then return 1 end
+	return 0
 
 end
 
 -- busy = something skippable is on screen (used by rtmi2_hotspots.scp too)
 SkipIsBusy = function()
 
-	if ( sSkipBD ~= nil or nSkipLineOn == 1 or IsVideoPlaying() == 1 ) then return 1 end
+	if ( sSkipBD ~= nil or SkipLineRuns() == 1 or IsVideoPlaying() == 1 ) then return 1 end
 	return 0
 
 end
@@ -127,67 +121,13 @@ end
 ---------------------------------------------------------------------------------------------
 -- dialogue line
 ---------------------------------------------------------------------------------------------
-SkipSoundNameOf = function( sRetort )
-
-	-- GUESS, check with the learning log (see header)
-	local cur = SendCommand( "CurrentRetort", "" )         -- GLOBAL.scp:2344 (commented code)
-	if ( cur ~= nil and cur ~= "" ) then return tostring( cur ) end
-	return tostring( sRetort )
-
-end
-
 SkipLine = function()
 
-	local sName = SkipSoundNameOf( sSkipRetort )
-	GameLog( "SKIP line retort=" .. tostring(sSkipRetort) .. " sound=" .. sName )
-
-	nSkipGotEnd   = 0
-	sSkipPendName = sName
+	sSkipPendName = FanStr( SendCommand( "CurrentRetort", "" ) )
 	nSkipPendTime = clock()
-
-	if ( IsSndPlaying( sName ) == 1 )
-	then
-		StopSnd( sName )
-	else
-		StopDialog()                       -- line sound started by the dial engine
-	end
-	-- SkipUpdate() sends the end notify after SKIP_END_WAIT if the engine stays silent
-
-end
-
----------------------------------------------------------------------------------------------
--- comic
----------------------------------------------------------------------------------------------
-SkipBD = function()
-
-	local bd = sSkipBD
-	GameLog( "SKIP comic " .. bd .. " method " .. SKIP_BD_METHOD )
-
-	if ( SKIP_BD_METHOD == 1 )
-	then
-		-- the direct call below does not pass through INTERFACE.ActionNotify, so run its hooks here
-		sSkipBD = nil
-		if ( StageComicsEnded ~= nil ) then StageComicsEnded( bd ) end      -- stage save also after a skipped comic
-		SendCommandInterface( "ComicsEnd", bd )               -- same call as INTERFACE.scp:93
-	else
-		SendCommandInterface( "ExitPuzzleComics", "" )        -- engine command seen in RTMI2.exe @0x447587
-		sSkipBDFakeName = bd
-		nSkipBDFake = clock() + SKIP_END_WAIT
-	end
-
-end
-
--- what the engine does at the natural end, for method 2
-SkipDispatchComicsEnd = function( bd )
-
-	GameLog( "SKIP fake ComicsEnd " .. bd )
-	sSkipBD = nil
-	if ( StageComicsEnded ~= nil ) then StageComicsEnded( bd ) end
-	local W = getglobal( SkipCurWarpName() )
-	if ( type(W) == "table" and W.ActionNotify ~= nil )
-	then
-		W.ActionNotify( bd, "ComicsEnd", nil, "" )    -- warp -> <Decor>ActionNotify -> GameActionNotify
-	end
+	GameLog( "SKIP line " .. sSkipPendName )
+	StopDialog()
+	-- SkipUpdate() ends the line after SKIP_END_WAIT if the engine stays silent
 
 end
 
@@ -231,41 +171,13 @@ then
 		if ( Action == "ComicsEnd" and ItemName == sSkipBD )
 		then
 			sSkipBD = nil
-			nSkipBDFake = 0
-		end
+					end
 		return SKIP_Orig_GameActionNotify( WARP, ItemName, Action, pUser, Arg )
-	end
-
-	-- line start / end (dialmanager.scp:338)
-	SKIP_Orig_DialActionNotify = DialActionNotify
-	DialActionNotify = function( WARP, ItemName, Action, pUser, Arg )
-		if ( Action == "StartRetort" )
-		then
-			nSkipLineOn  = 1
-			sSkipSubject = ItemName
-			sSkipRetort  = Arg
-		elseif ( Action == "EndRetort" )
-		then
-			nSkipLineOn = 0
-		end
-		return SKIP_Orig_DialActionNotify( WARP, ItemName, Action, pUser, Arg )
-	end
-
-	-- line sound end (dialmanager.scp:330) + learning log
-	SKIP_Orig_DialSoundNotify = DialSoundNotify
-	DialSoundNotify = function( WARP, Name, bLoop, bEnd )
-		if ( nSkipLineOn == 1 )
-		then
-			GameLog( "SKIP dial end Name=" .. tostring(Name) .. " retort=" .. tostring(sSkipRetort) .. " bEnd=" .. tostring(bEnd) )
-		end
-		if ( sSkipPendName ~= nil and Name == sSkipPendName ) then nSkipGotEnd = 1 end
-		return SKIP_Orig_DialSoundNotify( WARP, Name, bLoop, bEnd )
 	end
 
 	-- dialogue closed (dialmanager.scp:209): forget everything
 	SKIP_Orig_DialStop = DialStop
 	DialStop = function( ... )
-		nSkipLineOn = 0
 		sSkipPendName = nil
 		return call( SKIP_Orig_DialStop, arg )
 	end

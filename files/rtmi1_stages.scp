@@ -4,7 +4,7 @@
 --
 -- A stage = a comic (SCP\Bds\BDp_NN.scp).  When the last comic of a chain has ended and the
 -- player is free again (no comic, no voice-off for 1.5 s), the game is saved into a slot
--- named "Etap NN - <time>".  If a slot with that stage already exists it is overwritten,
+-- named "Etap NN, place".  If a slot with that stage already exists it is overwritten,
 -- otherwise a new slot is appended at the end of the list (same index the menu uses for
 -- "new save", MenusInterface.scp SaveUpdate / INTERFACE.SaveGame(LstPos)).
 --
@@ -14,14 +14,18 @@
 --   interface.scp  before SendCommandInterface("ComicsEnd",ItemName):  StageComicsEnded( ItemName )
 ---------------------------------------------------------------------------------------------
 
+-- the engine replaces Lua's tostring: its own one accepts numbers only
+FanStr = function( s )
+	if ( s == nil ) then return "nil" end
+	return "" .. s
+end
+
 STAGE_ON    = 1
 STAGE_WAIT  = 3/2
 -- "\221\242\224\239" = cp1251 "Etap" in Cyrillic
 STAGE_WORD  = "\221\242\224\239 "
 
-STAGE_IZ    = " \232\231 "              -- cp1251 " iz " (of)
 STAGE_LIST  = "01 02 03 04 05 06 07 08 09 10 11 12 13 14 15 16 17 18 19 20 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49"
-STAGE_TOTAL = 48
 tStageRank  = {}
 local nR = 0
 local nPos = 1
@@ -36,13 +40,18 @@ sStageBD      = nil   -- comic on screen
 sStagePending = nil   -- stage number waiting to be saved
 nStageTime    = 0
 
-local sProf = SendCommand( "GetProfileVar", "nStageSaves" )
-if ( sProf ~= nil and tonumber( sProf ) ~= nil ) then STAGE_ON = tonumber( sProf ) end
+
+-- same stage?  "Etap 5" must not match "Etap 50"
+StageSame = function( s, sLabel )
+	if ( strsub( s, 1, strlen( sLabel ) ) ~= sLabel ) then return 0 end
+	if ( strfind( strsub( s, strlen( sLabel ) + 1, strlen( sLabel ) + 1 ), "%d" ) ) then return 0 end
+	return 1
+end
 
 -- "SCP\\Bds\\BDp_08.scp" -> "08"
 StageNumber = function( sPath )
 	if ( sPath == nil ) then return nil end
-	local a, b, n = strfind( tostring( sPath ), "[Bb][Dd][Pp]_(%d+)" )
+	local a, b, n = strfind( FanStr( sPath ), "[Bb][Dd][Pp]_(%d+)" )
 	return n
 end
 
@@ -57,23 +66,32 @@ StageComicsEnded = function( ItemName )
 	end
 end
 
+-- place names (cp1251): the slot reads "Etap 5, Plyazh"
+tStagePlace = { ["plage"]="\239\235\255\230", ["plateau"]="\239\235\224\242\238", ["granithouse"]="\228\226\238\240\229\246", ["graniteclaire"]="\228\226\238\240\229\246", ["granithouseeclaire"]="\228\226\238\240\229\246", ["nautilus"]="\205\224\243\242\232\235\243\241" }
+
+StagePlace = function()
+	local p = tStagePlace[ strlower( FanStr( GetCurDecorName() ) ) ]
+	if ( p == nil ) then return "" end
+	return ", " .. p
+end
+
 StageSave = function( n )
-	-- slot name: "Etap 8 iz 48 - <time>"  (stage counter; the load list reads as a diary)
+	-- slot name: "Etap 8, place" - short, one line in the list
 	local nRank = tStageRank[ n ]
 	if ( nRank == nil ) then nRank = tonumber( n ) end
-	local sLabel = STAGE_WORD .. nRank .. STAGE_IZ .. STAGE_TOTAL
+	local sLabel = STAGE_WORD .. nRank
 	UpdateTextSav( SendCommand( "GetProfile", "" ) )
 	local i = 1
 	local nSlot = nil
 	while ( GetTextSav( i ) )
 	do
 		local s = GetTextSav( i )
-		if ( nSlot == nil and strsub( s, 1, strlen( sLabel ) + 1 ) == sLabel .. " " ) then nSlot = i end
+		if ( nSlot == nil and StageSame( s, sLabel ) == 1 ) then nSlot = i end
 		i = i + 1
 	end
 	if ( nSlot == nil ) then nSlot = i end
 	SaveWarpState()
-	SaveGameSav( nSlot, sLabel .. " - " .. GetSaveTime() )
+	SaveGameSav( nSlot, sLabel .. StagePlace() )
 	bJustSave = 1
 end
 
@@ -99,4 +117,11 @@ then
 		end
 		return call( STAGE_Orig_SendCommand, arg )
 	end
+end
+
+-- long names wrap to a second line and overlap the next one in the menu list: cut them for display
+STAGE_SHOW = 27
+StageShort = function( s )
+	if ( s ~= nil and strlen( s ) > STAGE_SHOW ) then return strsub( s, 1, STAGE_SHOW - 1 ) .. "." end
+	return s
 end

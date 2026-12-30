@@ -1,16 +1,14 @@
 ---------------------------------------------------------------------------------------------
 -- rtmi2_hotspots.scp  -  "Show hotspots" for Return to Mysterious Island 2 (Kheops, Lua 4.0)
--- DRAFT, NOT TESTED IN GAME.  Keep this file ASCII (game scripts are read as cp1252).
+-- Keep this file ASCII (game scripts are read as cp1252).
 --
 -- SPACE (outside dialogues, comics, videos, menus) starts a 2-part highlight, SPACE again stops it:
 --   level 1 (pure script data): every takeable object sprite of the current scene
 --            (tables Taker*/States* of the decor, see Helpers.scp:107 TakeHelper)
 --            pulses with SetTransparence() for HL_PULSE_TIME seconds, then is restored.
 --   level 2 (needs rtmi2_hotspot_data.scp, made by tools\map_zones.py from the .map files):
---            the mouse cursor jumps over every ACTIVE click zone that is on screen; the engine
---            then fires ZoneClicNotify(bFocus=1) itself, so the normal cursor + info text
---            appear (GameZoneCursor GLOBAL.scp:1415 -> DisplayInfo / DisplayTakeInfo).
---            Camera orientation comes from SaveWarpState() -> CurViewQuaternion0..3.
+--            the camera looks at every ACTIVE click zone of the place, one after another, and
+--            comes back.  The cursor is glued to the screen centre, so the usual hand appears.
 --
 -- INSTALL (inside datas\cd2\cmn_cmn.bf, folder SCP\):
 --   1. add SCP\rtmi2_hotspot_data.scp and SCP\rtmi2_hotspots.scp
@@ -21,24 +19,22 @@
 --          HLUpdate( WARP, Time )
 --   The zone-state wrappers at the end of this file install themselves when included.
 --
--- CALIBRATE (one session with DEVMODE=1 in config.ini [OPTION], log via GameLog):
---   HLCalibrate() is called on every start in dev mode and logs, for each view of the warp,
---   predicted angle vs GetCameraAngleToView(view,0/1)/1000.  Fix HL_Q / HL_YAW_SIGN /
---   HL_PITCH_SIGN / HL_HFOV until both columns agree; then the cursor lands on the zones.
----------------------------------------------------------------------------------------------
+
+-- the engine replaces Lua's tostring: its own one accepts numbers only
+FanStr = function( s )
+	if ( s == nil ) then return "nil" end
+	return "" .. s
+end
 
 -- settings
 HL_PULSE_TIME  = 3          -- seconds of sprite pulsing
 HL_PULSE_HZ    = 2          -- pulses per second
-HL_STEP_TIME   = 9/10       -- seconds the cursor stays on each zone
+HL_STEP_TIME   = 1          -- seconds the camera stays on each zone
 HL_MAX_ZONES   = 14         -- max zones visited per press
-HL_HFOV        = 76         -- horizontal field of view, degrees (views in .map store 76; may be vertical!)
 HL_Q           = { 1, 2, 3, 4 }   -- CurViewQuaternion index used as x, y, z, w
 HL_YAW_SIGN    = 1
 HL_PITCH_SIGN  = 1
-HL_FLIP_X      = 1          -- -1 if the world turns out mirrored (zones land left/right swapped)
-HL_FLIP_Y      = 1
-HL_SHOW_EXITS  = 1          -- also visit exit zones ("5->6", "ZZ_6->7", ...)
+HL_SHOW_EXITS  = 0          -- also visit exit zones ("5->6", "ZZ_6->7", ...)
 HL_USE_TOUR    = 1          -- 0 = only level 1
 
 -- decor -> { taker table, states table }  (Define(...) calls in <Decor>.scp)
@@ -55,11 +51,8 @@ tHLTables = {
 -- runtime
 nHLState     = 0     -- 0 idle, 1 running
 nHLStart     = 0
-nHLPrevSpace = 0
 nHLLastStep  = 0
-nHLLocked    = 0
-nHLMouseX    = 512
-nHLMouseY    = 384
+nHLMoved     = 0     -- the camera was turned and must go back
 tHLSprites   = {}    -- { {name=, alpha=} }
 tHLTour      = {}    -- { {name=, x=, y=} }
 tHLState     = {}    -- "Decor/Scene/Item" -> 0/1, filled by the wrappers below
@@ -69,10 +62,9 @@ tHLState     = {}    -- "Decor/Scene/Item" -> 0/1, filled by the wrappers below
 ---------------------------------------------------------------------------------------------
 HLUpdate = function( WARP, Time )
 
-	local bSpace = IsSpacePressed()
 	local bPress = 0
-	if ( bSpace == 1 and nHLPrevSpace == 0 ) then bPress = 1 end
-	nHLPrevSpace = bSpace
+	if ( nFanSpace == 1 ) then bPress = 1 end      -- set by SkipUpdate (rtmi2_skip.scp)
+	nFanSpace = 0
 
 	if ( nHLState == 0 )
 	then
@@ -82,6 +74,8 @@ HLUpdate = function( WARP, Time )
 		end
 		return
 	end
+
+	if ( GetCurSceneName() ~= sHLScene ) then nHLMoved = 0 HLStop() return end      -- walked away
 
 	-- running: stop on SPACE, on any dialogue/comic/video, or when time is over
 	if ( bPress == 1 or HLCanStart() == 0 )
@@ -111,7 +105,8 @@ HLUpdate = function( WARP, Time )
 		nHLLastStep = nStep
 		if ( nStep <= getn(tHLTour) )
 		then
-			SetMousePos( tHLTour[nStep].x, tHLTour[nStep].y )
+			HLLook( HLYawPitchToQuat( tHLTour[nStep].yaw, tHLTour[nStep].pitch ) )
+			nHLMoved = 1
 		end
 	end
 
@@ -140,22 +135,16 @@ HLStart = function()
 	nHLState    = 1
 	nHLStart    = clock()
 	nHLLastStep = 0
-	nHLMouseX   = floor( GetMouseX() * 1024 )
-	nHLMouseY   = floor( GetMouseY() * 768 )
+	nHLMoved    = 0
+	sHLScene    = GetCurSceneName()
 
 	tHLSprites = HLCollectSprites()
 	tHLTour = {}
 	if ( HL_USE_TOUR == 1 )
 	then
 		tHLTour = HLCollectTour()
-		if ( getn(tHLTour) > 0 )
-		then
-			LockCamera( 1 )            -- otherwise "camera follows cursor" mode would turn the view
-			nHLLocked = 1
-		end
 	end
 
-	if ( IsDevMode() == 1 ) then HLCalibrate() end
 	GameLog( "HL start: " .. getn(tHLSprites) .. " sprites, " .. getn(tHLTour) .. " zones on screen" )
 
 end
@@ -163,12 +152,8 @@ end
 HLStop = function()
 
 	HLRestoreSprites()
-	if ( nHLLocked == 1 )
-	then
-		nHLLocked = 0
-		if ( GameIsInDialog() == 0 ) then LockCamera( 0 ) end
-		SetMousePos( nHLMouseX, nHLMouseY )
-	end
+	if ( nHLMoved == 1 and tHLStartQ ~= nil and GetCurSceneName() == sHLScene ) then HLLook( tHLStartQ ) end
+	nHLMoved = 0
 	nHLState = 0
 	tHLTour = {}
 
@@ -220,6 +205,7 @@ end
 ---------------------------------------------------------------------------------------------
 -- level 2: active zones of the current warp projected to the 1024x768 screen
 ---------------------------------------------------------------------------------------------
+
 HLCollectTour = function()
 
 	local t = {}
@@ -231,22 +217,17 @@ HLCollectTour = function()
 	local camYaw, camPitch = HLGetCamera()
 	if ( camYaw == nil ) then return t end
 
-	local F = 512 / tan( HL_HFOV / 2 )
 	local zones = tHLData[sDecor][sScene].zones
 	local i
 	for i = 1, getn(zones) do
 		local z = zones[i]
-		if ( HLIsZoneActive( sDecor, sScene, z.name ) == 1 and ( HL_SHOW_EXITS == 1 or z.exit == "" ) )
+		if ( ( HL_SHOW_EXITS == 1 or z.exit == "" ) and HLIsZoneActive( sDecor, sScene, z.name ) == 1 )
 		then
-			local x, y = HLProject( camYaw, camPitch, z.yaw, z.pitch, F )
-			if ( x ~= nil and x > 16 and x < 1008 and y > 16 and y < 752 )
-			then
-				tinsert( t, { name = z.name, x = x, y = y } )
-			end
+			local d = z.yaw - camYaw
+			while ( d < 0 ) do d = d + 360 end
+			tinsert( t, { name = z.name, x = d, yaw = z.yaw, pitch = z.pitch } )
 		end
 	end
-
-	-- left to right, then cut
 	sort( t, function( a, b ) return a.x < b.x end )
 	while ( getn(t) > HL_MAX_ZONES ) do tremove( t ) end
 	return t
@@ -288,7 +269,6 @@ HLGetCamera = function()
 	-- inside a zoom chain SaveWarpState() holds the return point (GLOBAL.scp:1857) - do not touch
 	if ( nZoomIndex ~= nil and nZoomIndex > 0 ) then return nil end
 
-	-- SaveWarpState() overwrites these globals (INTERFACE.scp:250-264): keep and put back
 	local keep = { "CurLevelFile", "CurLevel", "CurDecor", "CurScene",
 	               "CurViewQuaternion0", "CurViewQuaternion1", "CurViewQuaternion2", "CurViewQuaternion3",
 	               "CurViewTranslation0", "CurViewTranslation1", "CurViewTranslation2" }
@@ -298,11 +278,29 @@ HLGetCamera = function()
 
 	SaveWarpState()
 	local q = { CurViewQuaternion0, CurViewQuaternion1, CurViewQuaternion2, CurViewQuaternion3 }
+	tHLStartQ = q
+	tHLStartT = { CurViewTranslation0, CurViewTranslation1, CurViewTranslation2 }
+	sHLScene = GetCurSceneName()
 
 	for i = 1, getn(keep) do setglobal( keep[i], old[i] ) end
 
 	if ( q[1] == nil or q[4] == nil ) then return nil end
 	return HLQuatToYawPitch( q[HL_Q[1]], q[HL_Q[2]], q[HL_Q[3]], q[HL_Q[4]] )
+
+end
+
+HLLook = function( q )
+
+	CurViewQuaternion0, CurViewQuaternion1, CurViewQuaternion2, CurViewQuaternion3 = q[1], q[2], q[3], q[4]
+	CurViewTranslation0, CurViewTranslation1, CurViewTranslation2 = tHLStartT[1], tHLStartT[2], tHLStartT[3]
+	RestaureOrientation()
+
+end
+
+HLYawPitchToQuat = function( yaw, pitch )
+
+	local cy, sy, cp, sp = cos( yaw / 2 ), sin( yaw / 2 ), cos( pitch / 2 ), sin( pitch / 2 )
+	return { cy * sp, sy * cp, -sy * sp, cy * cp }
 
 end
 
@@ -321,43 +319,7 @@ HLQuatToYawPitch = function( x, y, z, w )
 
 end
 
--- rectilinear projection, screen 1024x768, centre 512,384
-HLProject = function( camYaw, camPitch, yaw, pitch, F )
 
-	local dx = cos( pitch ) * sin( yaw )
-	local dy = sin( pitch )
-	local dz = cos( pitch ) * cos( yaw )
-	local x1 = dx * cos( camYaw ) - dz * sin( camYaw )
-	local z1 = dx * sin( camYaw ) + dz * cos( camYaw )
-	local y2 = dy * cos( camPitch ) - z1 * sin( camPitch )
-	local z2 = dy * sin( camPitch ) + z1 * cos( camPitch )
-	if ( z2 < 1/20 ) then return nil end
-	return floor( 512 + HL_FLIP_X * F * x1 / z2 ), floor( 384 - HL_FLIP_Y * F * y2 / z2 )
-
-end
-
--- dev mode: compare our camera with the engine's own angle-to-view
-HLCalibrate = function()
-
-	local sDecor = GetCurDecorName()
-	local sScene = GetCurSceneName()
-	local camYaw, camPitch = HLGetCamera()
-	if ( camYaw == nil ) then GameLog( "HL calib: no camera" ) return end
-	GameLog( "HL calib " .. sDecor .. "/" .. sScene .. " cam yaw=" .. floor(camYaw) .. " pitch=" .. floor(camPitch)
-	         .. " focale=" .. tostring( GetFocale() ) )
-	if ( tHLData == nil or tHLData[sDecor] == nil or tHLData[sDecor][sScene] == nil ) then return end
-	local views = tHLData[sDecor][sScene].views
-	local i
-	for i = 1, getn(views) do
-		local v = views[i]
-		local h = GetCameraAngleToView( v.name, 0 ) / 1000
-		if ( h > 180 ) then h = -( 360 - h ) end                  -- same as ThoughtsManager.scp:97
-		local p = -GetCameraAngleToView( v.name, 1 ) / 1000
-		GameLog( "   view " .. v.name .. " predicted dYaw=" .. floor( v.yaw - camYaw ) .. " dPitch=" .. floor( v.pitch - camPitch )
-		         .. "  engine h=" .. floor(h) .. " v=" .. floor(p) )
-	end
-
-end
 
 ---------------------------------------------------------------------------------------------
 -- zone / sprite state wrappers (installed once, on include)

@@ -3,7 +3,7 @@ chcp 65001 >nul
 set "G="
 set "M="
 echo 1-я часть: fix1,skip1,cab1,stages1,compat
-echo 2-я часть: fix2,skip2,cheats2,stages2,compat
+echo 2-я часть: fix2,skip2,cheats2,stages2,menu2,monkeys2,compat
 echo Вернуть как было: undo
 set /p "G=Папка игры: "
 set /p "M=Модули через запятую (или undo): "

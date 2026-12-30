@@ -21,8 +21,17 @@ def fix1(A, edit, after_line, addfile):
               'Plateau\\Warp_10.scp', 'Plateau\\Warp_11.scp', 'Plage\\Warp_5.scp']:
         edit(b, 'SCP\\' + w, knife, regex=True)
 
+def _strings(l, inner, new):
+    """добавить строки с новыми номерами в таблицу текстов"""
+    import strtab
+    ents, tail = strtab.parse(l.get(inner)); have = {e[0] for e in ents}
+    for i, t in new.items():
+        if i not in have: ents.append([i, b'\0', strtab.enc(t), 0])
+    l.put(inner, strtab.build(ents, tail))
+
 def skip1(A, edit, after_line, addfile):
-    """Пропуск реплик и комиксов (Esc) + подсветка кликабельного (кнопка в меню Esc)"""
+    """Пропуск реплик и комиксов + подсветка кликабельного (одна кнопка в меню Esc)"""
+    _strings(A('cd1/loc_RU_cmn.bf'), 'txt\\JV3.bin', {3901: 'Подсветка', 3902: 'Пропустить'})
     a = A('cd1/cmn_cmn.bf')
     for f in ('rtmi1_skip.scp', 'rtmi1_hotspots.scp', 'rtmi1_hotspot_data.scp'): addfile(a, 'SCP\\' + f, f)
     after_line(a, 'SCP\\GLOBAL.scp', 'SendCommand( "include", "scp\\\\nautilus\\\\nautilus.scp" )',
@@ -31,11 +40,10 @@ def skip1(A, edit, after_line, addfile):
     edit(a, 'SCP\\interface.scp', [('\t\tSendCommandInterface("ComicsEnd",ItemName)', '\t\tSkipComicsEnded( ItemName )\r\n\t\tSendCommandInterface("ComicsEnd",ItemName)')])
     after_line(a, 'SCP\\ComicsInterface.scp', 'Update = function ( Time )', '\t\tSkipUpdate()\n')
     edit(a, 'SCP\\MenusInterface.scp', [
-        ('\t\tif(bStart==1) then\r\n', '\t\tif(bStart==1) then\r\n\t\t\tif ( nMenu == 2 and SkipOnMenuOpen() == 1 ) then bStart = 0 return end\r\n'),
         ('\t\t\t\tSendCommandInterface("AddBouton2","Save spr\\\\i_bt_menu2.spr 28 338 238 9 1 -1 0 -5")',
-         '\t\t\t\tSendCommandInterface("AddBouton2","HLTour spr\\\\i_bt_menu1.spr " .. HL_MENU_TEXT .. " 338 150 9 1 -1 0 -7")\r\n\t\t\t\tSendCommandInterface("AddBouton2","Save spr\\\\i_bt_menu2.spr 28 338 238 9 1 -1 0 -5")'),
+         '\t\t\t\tSendCommandInterface("AddBouton2","HLTour spr\\\\i_bt_menu1.spr " .. SkipMenuText() .. " 338 150 9 1 -1 0 -7")\r\n\t\t\t\tSendCommandInterface("AddBouton2","Save spr\\\\i_bt_menu2.spr 28 338 238 9 1 -1 0 -5")'),
         ('\t\t\t\telseif( ItemName == "Retour" ) then \r\n',
-         '\t\t\t\telseif( ItemName == "HLTour" ) then\r\n\t\t\t\t\tStopSnd( "MusiqueInterface" )\r\n\t\t\t\t\tStopPuzzle()\r\n\t\t\t\t\tResumePuzzle()\r\n\t\t\t\t\tbInGame = 2\r\n\t\t\t\t\tbJustSave = 0\r\n\t\t\t\t\tHLRequest()\r\n\t\t\t\telseif( ItemName == "Retour" ) then \r\n'),
+         '\t\t\t\telseif( ItemName == "HLTour" ) then\r\n\t\t\t\t\tStopSnd( "MusiqueInterface" )\r\n\t\t\t\t\tStopPuzzle()\r\n\t\t\t\t\tResumePuzzle()\r\n\t\t\t\t\tbInGame = 2\r\n\t\t\t\t\tbJustSave = 0\r\n\t\t\t\t\tif ( bIsColorFilterEnabled == 1 ) then bIsColorFilterEnabled = 0 SendCommand("EnableColorFilter","") end\r\n\t\t\t\t\tSkipMenuClick()\r\n\t\t\t\telseif( ItemName == "Retour" ) then \r\n'),
     ])
 
 def _cab_map(d):
@@ -80,6 +88,7 @@ def skip2(A, edit, after_line, addfile):
     after_line(a, 'SCP\\GLOBAL.scp', 'GameUpdate = function ( WARP, Time )', '\tSkipUpdate()\n\tHLUpdate( WARP, Time )\n')
     after_line(a, 'SCP\\INTERFACE.scp', 'Update = function ( Time )', '\t\tSkipUpdate()\n')
     after_line(a, 'SCP\\Interface\\ComicsInterface.scp', 'Update = function ( Time )', '\t\tSkipUpdate()\n')
+    after_line(a, 'SCP\\Interface\\ComicsInterface.scp', 'ActionNotify = function ( ItemName, Action, pUser, Arg )', '\t\tif ( Action == "ComicsEnd" ) then sSkipBD = nil end\n')
     after_line(a, 'SCP\\dialmanager.scp', 'DialUpdate = function ( WARP, Time )', '\tSkipUpdate()\n')
 
 def cheats2(A, edit, after_line, addfile):
@@ -91,27 +100,70 @@ def cheats2(A, edit, after_line, addfile):
     edit(A('cd2/cmn_cmn.bf'), 'SCP\\Interface\\MenusInterface.scp', fix2_data.CHEATS)
 
 def stages1(A, edit, after_line, addfile):
-    """Отдельный сейв на каждый этап сюжета (после каждого комикса), слот «Этап NN»"""
+    """Отдельный сейв на каждый этап сюжета (после каждого комикса), слот «Этап 5, Плато»"""
     a = A('cd1/cmn_cmn.bf')
     addfile(a, 'SCP\\rtmi1_stages.scp', 'rtmi1_stages.scp')
     after_line(a, 'SCP\\GLOBAL.scp', 'SendCommand( "include", "scp\\\\nautilus\\\\nautilus.scp" )',
                '\tSendCommand( "include", "scp\\\\rtmi1_stages.scp" )\n')
     after_line(a, 'SCP\\interface.scp', 'Update = function ( Time )', '\t\tStageUpdate()\n')
+    edit(a, 'SCP\\MenusInterface.scp', [(r'AddLstLine\( "LST_Liste", nom \)', 'AddLstLine( "LST_Liste", StageShort( nom ) )')], regex=True)
+    # главное меню строится раньше GLOBAL.scp: без копии функции здесь список сохранений до начала игры пуст
+    import re
+    from rtmi_patcher import FILES
+    f = re.search(rb'(?ms)^STAGE_SHOW = .*?^StageShort = function.*?^end', open(os.path.join(FILES, 'rtmi1_stages.scp'), 'rb').read()).group()
+    m = 'SCP\\MenusInterface.scp'; a.put(m, f.replace(b'\r\n', b'\n').replace(b'\n', b'\r\n') + b'\r\n\r\n' + a.get(m))
     edit(a, 'SCP\\interface.scp', [('\t\tSendCommandInterface("ComicsEnd",ItemName)', '\t\tStageComicsEnded( ItemName )\r\n\t\tSendCommandInterface("ComicsEnd",ItemName)')])
 
 def stages2(A, edit, after_line, addfile):
-    """Отдельный сейв на каждый этап сюжета (после каждого комикса), слот «Этап NN»"""
+    """Отдельный сейв на каждый этап сюжета (после каждого комикса), слот «Этап 5, Плато»"""
     a = A('cd2/cmn_cmn.bf')
     addfile(a, 'SCP\\rtmi2_stages.scp', 'rtmi2_stages.scp')
     after_line(a, 'SCP\\GLOBAL.scp', 'SendCommand( "include", "SCP\\\\iphone.scp")',
                '\tSendCommand( "include", "SCP\\\\rtmi2_stages.scp")\n')
     after_line(a, 'SCP\\GLOBAL.scp', 'GameUpdate = function ( WARP, Time )', '\tStageUpdate()\n')
+    after_line(a, 'SCP\\Interface\\ComicsInterface.scp', 'ActionNotify = function ( ItemName, Action, pUser, Arg )', '\t\tif ( Action == "ComicsEnd" ) then StageComicsEnded( ItemName ) end\n')
     edit(a, 'SCP\\INTERFACE.scp', [('\t\t\tSendCommandInterface("ComicsEnd",ItemName)', '\t\t\tStageComicsEnded( ItemName )\r\n\t\t\tSendCommandInterface("ComicsEnd",ItemName)')])
+
+def menu2(A, edit, after_line, addfile):
+    """Стрелки в списке сохранений двигают выбор; «Авторы» листаются щелчком и не зациклены"""
+    a = A('cd2/cmn_cmn.bf')
+    _strings(A('cd2/loc_RU_cmn.bf'), 'TXT\\RTMI2-RU.bin', {3904: 'Щелчок - дальше, Esc - выход'})
+    m = 'SCP\\Interface\\MenusInterface.scp'; pairs = []
+    for l in ('Load', 'Save'):
+        pairs += [('SendCommandInterface("AddListSlider","NAME=%sList X=412 Y=189 W=30 H=72 UP=SPR\\\\Menus\\\\I_fleche_up.SPR SLIDER=- DOWN=SPR\\\\Menus\\\\I_fleche_down.SPR")' % l, 'MenuAddArrows()'),
+                  ('\t\t\tMENUSINTERFACE.WidgetNotifyMenu%s(WidgetName, ActionName, ItemName, Argument)' % l,
+                   '\t\t\tif ( MenuArrow("%sList", WidgetName, ActionName, Argument) == 0 ) then MENUSINTERFACE.WidgetNotifyMenu%s(WidgetName, ActionName, ItemName, Argument) end' % (l, l))]
+        pairs += [('NAME=%sList X=75 Y=100 W=385 H=432' % l, 'NAME=%sList X=75 Y=100 W=330 H=432' % l)]   # стрелки вне списка, иначе щелчок достаётся и строке
+    edit(a, m, pairs)
+    c = 'SCP\\Interface\\CreditsInterface.scp'
+    # меню и «Авторы» загружаются раньше GLOBAL.scp, и include там не работает: код вставляется в начало самих файлов
+    from rtmi_patcher import FILES
+    code = open(os.path.join(FILES, 'rtmi2_menu.scp'), 'rb').read().replace(b'\r\n', b'\n').replace(b'\n', b'\r\n')
+    for f in (m, c): a.put(f, code + b'\r\n' + a.get(f))
+    edit(a, c, [(r'TIME=7000"\)', 'TIME=3600000")'), (r'NEXT=1 ', 'NEXT=-1 '),
+                (r'(ID=(?:120|28[5-9]|29[0-3]) "\.\.PANEL_WH\[\d\]\.\." F=8"\))', r'\1\r\n\t\tCreditsHint()')], regex=True)
+    edit(a, c, [('SendCommandInterface("DisplayPage","1")', 'SendCommandInterface("DisplayPage","1")\r\n\t\tCreditsStart()')])
+    after_line(a, c, 'Update = function ( Time )', '\t\tCreditsUpdate()\n')
+
+def monkeys2(A, edit, after_line, addfile):
+    """Бой с обезьянами в ущелье: враги стреляют реже, лежат дольше, без жульничества; мало союзников — Мина скажет"""
+    w = 'SCP\\Crique\\Warp_12.scp'; a = A('cd2/cmn_cmn.bf')
+    edit(a, w, [
+        (r'tInfos\.timer = clock\(\) \+ (?:\(12 \+ random\(22\)\)/10|1|\(10 \+ random\(20\)\)/10)(?=[ \r\n])', 'tInfos.timer = clock() + (40 + random(20))/10'),
+        (r'(tTirAuxSinges\[sSingeTouche\]\.timer = )(?:-1 |clock\(\) \+ \(5 \+ random\(20\)\)/10)', r'\1clock() + (80 + random(20))/10 '),
+        (r'if \( nSingeAmber ~= 2 or nSingeMamanSinge ~= 2 or nSingeLeonard ~= 2 \)(\s+then\s+if \( Name == "ZSingeCognedur" \))', r'if ( nil )   -- mod: no cheating\1'),
+        (r'(\t\t\tif \( bTirAuxSingesFini == 1 \))',
+         r"""\t\t\t-- mod: both enemies are down but not all friends are here: say why the way stays closed\r\n"""
+         r"""\t\t\tif ( bTirAuxSingesFini == 0 and WARP_12.bNeedAllies == nil and GameIsMina() == 1 and GameIsInDialog() == 0\r\n"""
+         r"""\t\t\t\tand WARP_12.tTirAuxSinges["ZSingeCognedur"].state == 1 and WARP_12.tTirAuxSinges["ZSingeSentinelle"].state == 1 )\r\n"""
+         r"""\t\t\tthen\r\n\t\t\t\tWARP_12.bNeedAllies = 1\r\n\t\t\t\tStartVoixOff(2459)\r\n\t\t\tend\r\n\1"""),
+    ], regex=True)
 
 # ---------- совместимость с Windows 10/11 (файлы в корне игры, не архивы) ----------
 DGV = {'FullScreenMode': 'true', 'ScalingMode': 'stretched_ar', 'KeepWindowAspectRatio': 'true',
        'CaptureMouse': 'true', 'CenterAppWindow': 'true', 'Filtering': '16', 'Antialiasing': '8x',
-       'VRAM': '256', 'FPSLimit': '60', 'dgVoodooWatermark': 'false', 'OutputAPI': 'bestavailable'}
+       'VRAM': '256', 'FPSLimit': '60', 'dgVoodooWatermark': 'false', 'OutputAPI': 'bestavailable',
+       'FullscreenAttributes': 'fake'}   # fake: полный экран окном — скриншот и Alt+Tab не сворачивают игру
 INI = {'bFullScreen': '1', 'bUse32BitsScreen': '1', 'bUse32BitsSprites': '1', 'bScreenResolution': '2', 'bCenterMouse': '1'}
 EXES = ('Game.exe', 'RtMI.exe', 'RTMI2.exe')
 LAYERS = r'Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers'
@@ -120,19 +172,54 @@ def _keys(path, vals, sep):
     import re, shutil, os
     if not os.path.exists(path): return False
     ORIG(path)
-    s = open(path + '.orig', 'rb').read().decode('cp1252')
+    src = path if path.lower().endswith('config.ini') else path + '.orig'
+    s = open(src, 'rb').read().decode('cp1252')
     for k, v in vals.items():
         s, n = re.subn(r'(?m)^(%s[ \t]*=[ \t]*)[^\r\n]*' % re.escape(k), lambda m: m.group(1) + v, s)
         if n == 0 and sep: s = s.replace('[OPTION]', '[OPTION]\r\n%s=%s' % (k, v), 1)
     open(path, 'wb').write(s.encode('cp1252')); DONE(path); print('  записан', os.path.basename(path)); return True
 
+def _focus_exe(path):
+    """Зависание при потере фокуса (в том числе при запуске): игра бесконечно просит клавиатуру и мышь у Windows,
+    пока её окно не впереди. После отказа доступа выходим из петли; в следующем кадре игра спросит снова."""
+    import re, struct
+    if not os.path.exists(path): return False
+    ORIG(path); b = bytearray(open(path, 'rb').read()); n = 0
+    def quiet(p):
+        """на выходе из петли стоит «ошибка < 0 -> сообщение и закрытие игры»: убрать сообщение, просто вернуться"""
+        if b[p+2:p+4] == b'\x0f\x8c': q = p + 8 + struct.unpack_from('<i', b, p + 4)[0]      # jl near
+        elif b[p+2] == 0x7c: q = p + 4 + b[p+3]                                          # jl short
+        else: return 0
+        if b[q] != 0x50 or b[q+1] != 0x68 or b[q+6] != 0xe8 or b[q+11:q+14] != b'\x83\xc4\x08': return 0
+        b[q:q+14] = b'\x90' * 14; return 1
+    for m in re.finditer(rb'\x3d\x05\x00\x07\x80\x74(.)', bytes(b), re.S):            # cmp eax, E_ACCESSDENIED ; je повтор
+        t = m.end() + m.group(1)[0]                                                    # повтор: mov eax, 0x8007001e ; jmp short петля
+        if b[t:t+6] == b'\xb8\x1e\x00\x07\x80\xeb' and m.group(1)[0] + 7 < 128: b[m.end()-1] += 7; n += quiet(t + 7)
+    # 1-я часть вообще не смотрит на ответ: call Acquire ; mov eax, 0x8007001e ; jmp петля  ->  test eax,eax ; jge начало петли
+    for m in re.finditer(rb'\xff\x51\x1c(\xb8\x1e\x00\x07\x80\xeb.)', bytes(b), re.S):
+        i = m.start(1); t = b.rfind(b'\xb8\x1e\x00\x07\x80', i - 0x70, i)
+        if b[t-2:t] == b'\x33\xdb': t -= 2                                              # вместе с xor ebx,ebx
+        if t > 0 and i + 4 - t <= 128: b[i:i+7] = bytes([0x85, 0xc0, 0x7d, (t - i - 4) & 255, 0x90, 0x90, 0x90]); n += quiet(i + 7)
+    if n != 2: print('  ', os.path.basename(path), ': место зависания не найдено (%d), exe не тронут' % n); return False
+    open(path, 'wb').write(b); DONE(path); print('   %s: не зависает без фокуса' % os.path.basename(path)); return True
+
+def _list_exe(path):
+    """1-я часть: поля списка сохранений 110+100 точек -> 60+70, чтобы длинное имя не переносилось и не наезжало на соседнее"""
+    import struct
+    if not os.path.exists(path): return False
+    b = open(path, 'rb').read(); f = lambda l, r: b'\x68\x8a\x9c\xd5\x3c\x68' + struct.pack('<f', r/1024) + b'\x68\xf8\xe8\xba\x3d\x68' + struct.pack('<f', l/1024)
+    if b.count(f(110, 100)) != 1: return False           # 2-я часть: там список другой
+    open(path, 'wb').write(b.replace(f(110, 100), f(60, 70))); DONE(path); print('   %s: имена сохранений в одну строку' % os.path.basename(path)); return True
+
 def compat(A, edit, after_line, addfile):
-    """Windows 10/11: dgVoodoo (полный экран без растягивания, сглаживание, 60 к/с, без значка), лучшее разрешение, чёткость при масштабе экрана"""
+    """Windows 10/11: dgVoodoo (не зависает при запуске и потере фокуса; полный экран без растягивания, сглаживание, 60 к/с, без значка), лучшее разрешение, чёткость при масштабе экрана"""
     import os
     g = A.game
     if not _keys(os.path.join(g, 'dgVoodoo.conf'), DGV, False):
         print('  dgVoodoo.conf нет: это не Steam-версия, положите dgVoodoo2 (DDraw.dll, D3DImm.dll, D3D8.dll, D3D9.dll) рядом с exe')
     _keys(os.path.join(g, 'config.ini'), INI, True)
+    for e in EXES:
+        if _focus_exe(os.path.join(g, e)): _list_exe(os.path.join(g, e))
     try:
         import winreg
         k = winreg.CreateKey(winreg.HKEY_CURRENT_USER, LAYERS)
@@ -161,7 +248,7 @@ def _wide_exe(path):
     import os, re, shutil, struct
     if not os.path.exists(path): return False
     ORIG(path)
-    b = bytearray(open(path + '.orig', 'rb').read())
+    b = bytearray(open(path, 'rb').read())      # к этому моменту там оригинал или оригинал с правкой compat
     # mov word ptr [r+W], 0x0500 ; mov word ptr [r+W+2], 0x0400 | 0x03C0
     hits = []
     for m in re.finditer(rb'\x66\xc7([\x80-\x87])(....)\x00\x05\x66\xc7\1(....)(\x00\x04|\xc0\x03)', bytes(b), re.S):
@@ -180,4 +267,4 @@ def wide(A, edit, after_line, addfile):
     if n:
         _keys(os.path.join(g, 'config.ini'), dict(INI, bScreenResolution='3'), True)
 
-MODS = {'fix1': fix1, 'skip1': skip1, 'cab1': cab1, 'fix2': fix2, 'skip2': skip2, 'cheats2': cheats2, 'stages1': stages1, 'stages2': stages2, 'compat': compat, 'wide': wide}
+MODS = {'fix1': fix1, 'skip1': skip1, 'cab1': cab1, 'fix2': fix2, 'skip2': skip2, 'cheats2': cheats2, 'stages1': stages1, 'stages2': stages2, 'menu2': menu2, 'monkeys2': monkeys2, 'compat': compat, 'wide': wide}

@@ -2,7 +2,7 @@
 # В комплекте только свои файлы и правки; файлы игры берутся у пользователя.
 #   python rtmi_patcher.py <папка игры> <модули через запятую>      поставить
 #   python rtmi_patcher.py <папка игры> undo                         вернуть оригинал
-# Модули 1-й части: fix1, skip1, cab1, stages1   2-й части: fix2, skip2, cheats2, stages2   обе: compat, wide
+# Модули 1-й части: fix1, skip1, cab1, stages1   2-й части: fix2, skip2, cheats2, stages2, menu2, monkeys2   обе: compat, wide
 #   python rtmi_patcher.py <папка игры> -skip1                       убрать один модуль
 # Всегда собирает из оригинала (*.orig, создаётся при первом запуске). Что уже поставлено, помнит
 # в rtmi_patches.json в папке игры: новый запуск ДОБАВЛЯЕТ модули к поставленным, а не заменяет их.
@@ -12,7 +12,7 @@ from bf import read_tree, load
 import strtab
 FILES = os.path.join(HERE, 'files')
 STATE = {'mods': [], 'files': {}}; GAME = ['']
-ORDER = ['fix1', 'skip1', 'cab1', 'stages1', 'fix2', 'skip2', 'cheats2', 'stages2', 'compat', 'wide']   # wide — после compat
+ORDER = ['fix1', 'skip1', 'cab1', 'stages1', 'fix2', 'skip2', 'cheats2', 'stages2', 'menu2', 'monkeys2', 'compat', 'wide']   # wide — после compat
 
 def _stamp(path): st = os.stat(path); return [st.st_size, st.st_mtime_ns]
 def _key(path): return os.path.normcase(os.path.abspath(path))[len(os.path.normcase(os.path.abspath(GAME[0]))):].lstrip('\\/')
@@ -20,7 +20,8 @@ def orig_of(path):
     """Путь к оригиналу path + '.orig'; создаёт его, только если path сейчас точно не наш изменённый файл."""
     o = path + '.orig'; rec = STATE['files'].get(_key(path))
     if os.path.exists(o):
-        if rec and _stamp(path) != rec:          # файл заменили после нас (обновление или проверка файлов в Steam) — это новый оригинал
+        if rec and _stamp(path) != rec and not path.lower().endswith('config.ini'):  # config.ini игра переписывает сама
+               # файл заменили после нас (обновление или проверка файлов в Steam) — это новый оригинал
             shutil.copy2(path, o); print('  файл обновлён игрой, беру его за оригинал:', os.path.basename(path))
     else:
         if rec and _stamp(path) == rec:
@@ -43,11 +44,21 @@ def _parse(d, pos):
             items.append([name, 2, (size, unk, off)])
     return items, pos
 
+def register(bf_path, names):
+    """Новые файлы игра видит, только если они есть в её списке datas\\CMN\\CMN\\INS\\Install.ins: AddFile("путь",номер cd с нуля,1)"""
+    cd = os.path.dirname(bf_path); ins = os.path.join(os.path.dirname(cd), 'CMN', 'CMN', 'INS', 'Install.ins')
+    orig_of(ins); b = open(ins, 'rb').read(); low = b.lower(); n = int(os.path.basename(cd)[2:]) - 1
+    if not b.endswith(b'\n'): b += b'\n'
+    for name in names:
+        line = ('AddFile("%s",%d,1)' % (name, n)).encode('cp1251')
+        if line.lower() not in low: b += line + b'\n'
+    open(ins, 'wb').write(b); done(ins); print('  в список файлов игры:', len(names))
+
 class Arch:
     def __init__(self, path):
         self.path = path; self.orig = orig_of(path)
         self.d = load(self.orig); _, diroff, self.data0, self.end = read_tree(self.d)
-        self.root, _ = _parse(self.d, diroff); self.repl = {}
+        self.root, _ = _parse(self.d, diroff); self.repl = {}; self.new = []
     def _find(self, inner):
         cur = self.root
         for p in inner.lower().split('\\')[:-1]:
@@ -61,7 +72,7 @@ class Arch:
     def put(self, inner, data):
         cur = self._find(inner); name = inner.split('\\')[-1]
         if not any(it[1] == 2 and it[0].decode('cp1251').lower() == name.lower() for it in cur):
-            cur.append([name.encode('cp1251'), 2, None]); cur.sort(key=lambda it: it[0].lower())
+            cur.append([name.encode('cp1251'), 2, None]); cur.sort(key=lambda it: it[0].lower()); self.new.append(inner)
         self.repl[inner.lower()] = data
     def save(self):
         if not self.repl: return
@@ -80,6 +91,7 @@ class Arch:
         tmp = self.path + '.new'
         with open(tmp, 'wb') as f: f.write(hdr); f.write(body); f.write(dirb); f.write(d[self.end:])
         os.replace(tmp, self.path); done(self.path); print('  записан', os.path.basename(self.path))
+        if self.new: register(self.path, self.new)
 
 # ---------- правка текста скрипта ----------
 def edit(a, inner, pairs, regex=False):
@@ -110,7 +122,7 @@ def main():
     if what == 'undo':
         for r, _, fs in os.walk(datas):
             for f in fs:
-                if f.endswith('.bf.orig'):
+                if f.endswith(('.bf.orig', '.ins.orig')):
                     os.replace(os.path.join(r, f), os.path.join(r, f[:-5])); print('  возвращён', f[:-5])
         for f in ('dgVoodoo.conf', 'config.ini', 'Game.exe', 'RtMI.exe', 'RTMI2.exe'):
             p = os.path.join(game, f)
@@ -130,6 +142,7 @@ def main():
     # сначала всё, что меняли раньше, вернуть к оригиналу: убранный модуль не должен остаться в файлах
     for k in list(STATE['files']):
         p = os.path.join(game, k)
+        if k.lower() == 'config.ini' and want & {'compat', 'wide'}: continue      # настройки игрока (громкость и т. п.) не сбрасывать
         if os.path.exists(p): shutil.copy2(orig_of(p), p)       # orig_of остановит, если оригинал пропал
         del STATE['files'][k]
     if 'compat' not in want: mods.compat_undo(game)

@@ -1,18 +1,12 @@
 ---------------------------------------------------------------------------------------------
 -- rtmi1_hotspots.scp  -  "Show hotspots" for Return to Mysterious Island 1 (Kheops, Lua 4.0)
--- DRAFT, NOT TESTED IN GAME.  Keep this file ASCII (cp1252).
+-- Keep this file ASCII (cp1252).
 --
--- Limits of part 1 (checked in Game.exe/RtMI.exe strings): no IsSpacePressed, GetInputEvent,
--- GetMouseX/Y, IsVisibleItem, IsSpwInScene, SetTransparence, GetCameraAngleToView.
--- So: no hotkey and no sprite pulsing from Lua.  What IS possible:
---   trigger : a new button "HLTour" in the in-game (Esc) menu, MenusInterface.scp nMenu==2.
---   effect  : after the menu closes, the mouse cursor jumps over every active click zone that is
---             on screen (data rtmi1_hotspot_data.scp from tools\map_zones.py); the warp's own
---             ZoneClicNotify(bFocus=1) runs, so the usual cursor (take / action / go) appears.
---             Camera orientation: SaveWarpState() -> CurViewQuaternion0..3 (GLOBAL.scp:47,
---             interface.scp:196), all touched globals are put back.
---   A real hotkey or an outline overlay needs an EXE patch (DirectInput key -> call a Lua
---   function) or an external overlay that reads the same zone data.
+-- In part 1 the cursor is glued to the screen centre and the camera turns, and Lua gets no key,
+-- so the button "HLTour" of the in-game menu makes the camera look at every active object of the
+-- current place (data rtmi1_hotspot_data.scp), one second each; the usual cursor (take / action)
+-- appears by itself.  Then the camera returns to where it was.
+-- Camera: SaveWarpState() -> CurViewQuaternion0..3, RestaureOrientation() puts them back ("RestaureCam" works only while a level loads).
 --
 -- INSTALL (datas\cd1\cmn_cmn.bf, folder SCP\):
 --   1. add SCP\rtmi1_hotspot_data.scp and SCP\rtmi1_hotspots.scp
@@ -37,9 +31,7 @@
 --   HL_MENU_TEXT: id of a line in the game's text file; -1 = button without caption.
 --   A caption needs a new line in the localisation text (LOC archive) - not done here.
 --
--- CALIBRATE: with HL_DEBUG_CENTER = 1 the first stop is the screen point the script thinks is
--- straight ahead of the nearest .map view; turn until a known object (e.g. Plage Warp_4,
--- view VersRobotGH) is in the centre and compare.  Adjust HL_Q / signs / HL_HFOV.
+
 ---------------------------------------------------------------------------------------------
 
 -- settings
@@ -47,14 +39,10 @@ HL_MENU_TEXT    = -1
 HL_STEP_TIME    = 1          -- seconds on each zone
 HL_START_DELAY  = 1/2        -- wait after the menu closed
 HL_MAX_ZONES    = 14
-HL_HFOV         = 76
 HL_Q            = { 1, 2, 3, 4 }
 HL_YAW_SIGN     = 1
 HL_PITCH_SIGN   = 1
-HL_FLIP_X      = 1          -- -1 if the world turns out mirrored (zones land left/right swapped)
-HL_FLIP_Y      = 1
-HL_SHOW_EXITS   = 1
-HL_DEBUG_CENTER = 0
+HL_SHOW_EXITS   = 0
 
 -- runtime
 nHLState    = 0      -- 0 idle, 1 requested, 2 touring
@@ -92,11 +80,11 @@ HLUpdate = function()
 			nHLState = 2
 			nHLStart = clock()
 			nHLLastStep = 0
-			LockCamera( 1 )
-			ShowCursor( 1 )
 		end
 		return
 	end
+
+	if ( GetCurSceneName() ~= sHLScene ) then HLStop() return end      -- walked away
 
 	local nStep = floor( ( clock() - nHLStart ) / HL_STEP_TIME ) + 1
 	if ( nStep ~= nHLLastStep )
@@ -104,7 +92,7 @@ HLUpdate = function()
 		nHLLastStep = nStep
 		if ( nStep <= getn(tHLTour) )
 		then
-			SetMousePos( tHLTour[nStep].x, tHLTour[nStep].y )
+			HLLook( HLYawPitchToQuat( tHLTour[nStep].yaw, tHLTour[nStep].pitch ) )
 		else
 			HLStop()
 		end
@@ -114,17 +102,28 @@ end
 
 HLStop = function()
 
-	if ( nHLState == 2 )
-	then
-		LockCamera( 0 )
-		SetMousePos( 512, 384 )        -- no GetMouseX in part 1: back to centre
-	end
+	if ( nHLState == 2 and tHLStartQ ~= nil and GetCurSceneName() == sHLScene ) then HLLook( tHLStartQ ) end
 	nHLState = 0
 	tHLTour = {}
 
 end
 
--- active zones of the current warp, projected to 1024x768
+HLLook = function( q )
+
+	CurViewQuaternion0, CurViewQuaternion1, CurViewQuaternion2, CurViewQuaternion3 = q[1], q[2], q[3], q[4]
+	CurViewTranslation0, CurViewTranslation1, CurViewTranslation2 = tHLStartT[1], tHLStartT[2], tHLStartT[3]
+	RestaureOrientation()
+
+end
+
+HLYawPitchToQuat = function( yaw, pitch )
+
+	local cy, sy, cp, sp = cos( yaw / 2 ), sin( yaw / 2 ), cos( pitch / 2 ), sin( pitch / 2 )
+	return { cy * sp, sy * cp, -sy * sp, cy * cp }
+
+end
+
+-- active zones of the current warp, left to right starting from where the player looks
 HLCollectTour = function()
 
 	local t = {}
@@ -136,9 +135,6 @@ HLCollectTour = function()
 	local camYaw, camPitch = HLGetCamera()
 	if ( camYaw == nil ) then return t end
 
-	if ( HL_DEBUG_CENTER == 1 ) then tinsert( t, { name = "centre", x = 512, y = 384 } ) end
-
-	local F = 512 / tan( HL_HFOV / 2 )
 	local zones = tHLData[sDecor][sScene].zones
 	local i
 	for i = 1, getn(zones) do
@@ -146,11 +142,9 @@ HLCollectTour = function()
 		local s = tHLState[ sDecor .. "/" .. sScene .. "/" .. z.name ]
 		if ( s ~= 0 and ( HL_SHOW_EXITS == 1 or z.exit == "" ) )
 		then
-			local x, y = HLProject( camYaw, camPitch, z.yaw, z.pitch, F )
-			if ( x ~= nil and x > 16 and x < 1008 and y > 16 and y < 752 )
-			then
-				tinsert( t, { name = z.name, x = x, y = y } )
-			end
+			local d = z.yaw - camYaw
+			while ( d < 0 ) do d = d + 360 end
+			tinsert( t, { name = z.name, x = d, yaw = z.yaw, pitch = z.pitch } )
 		end
 	end
 	sort( t, function( a, b ) return a.x < b.x end )
@@ -171,6 +165,9 @@ HLGetCamera = function()
 
 	SaveWarpState()
 	local q = { CurViewQuaternion0, CurViewQuaternion1, CurViewQuaternion2, CurViewQuaternion3 }
+	tHLStartQ = q
+	tHLStartT = { CurViewTranslation0, CurViewTranslation1, CurViewTranslation2 }
+	sHLScene = GetCurSceneName()
 
 	for i = 1, getn(keep) do setglobal( keep[i], old[i] ) end
 
@@ -190,20 +187,6 @@ HLQuatToYawPitch = function( x, y, z, w )
 	if ( s > 1 ) then s = 1 end
 	if ( s < -1 ) then s = -1 end
 	return HL_YAW_SIGN * atan2( fx, fz ), HL_PITCH_SIGN * asin( s )
-
-end
-
-HLProject = function( camYaw, camPitch, yaw, pitch, F )
-
-	local dx = cos( pitch ) * sin( yaw )
-	local dy = sin( pitch )
-	local dz = cos( pitch ) * cos( yaw )
-	local x1 = dx * cos( camYaw ) - dz * sin( camYaw )
-	local z1 = dx * sin( camYaw ) + dz * cos( camYaw )
-	local y2 = dy * cos( camPitch ) - z1 * sin( camPitch )
-	local z2 = dy * sin( camPitch ) + z1 * cos( camPitch )
-	if ( z2 < 1/20 ) then return nil end
-	return floor( 512 + HL_FLIP_X * F * x1 / z2 ), floor( 384 - HL_FLIP_Y * F * y2 / z2 )
 
 end
 

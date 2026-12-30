@@ -1,0 +1,84 @@
+---------------------------------------------------------------------------------------------
+-- rtmi2_menu.scp  -  load/save list arrows move the SELECTION; credits pages by click (Lua 4.0)
+-- Keep this file ASCII (cp1252); Russian text is written as cp1251 \ddd escapes.
+---------------------------------------------------------------------------------------------
+
+-- two arrow sprites with invisible text widgets on top: they report the clicks
+MenuAddArrows = function()
+
+	SendCommandInterface("AddSprite","NAME=ArrUp X=412 Y=189 T=-1 FILE=SPR\\Menus\\I_fleche_up.SPR FPS=-1 FRAME=0")
+	SendCommandInterface("AddSprite","NAME=ArrDown X=412 Y=225 T=-1 FILE=SPR\\Menus\\I_fleche_down.SPR FPS=-1 FRAME=0")
+	SendCommandInterface("AddText","NAME=ArrUpTxt X=408 Y=187 T=-1 ID=-1 W=38 H=36 F=8")
+	SendCommandInterface("SetTextDirect","NAME=ArrUpTxt TEXT= ")
+	SendCommandInterface("SetNotify","NAME=ArrUpTxt NOTIFY=1")
+	SendCommandInterface("AddText","NAME=ArrDownTxt X=408 Y=225 T=-1 ID=-1 W=38 H=36 F=8")
+	SendCommandInterface("SetTextDirect","NAME=ArrDownTxt TEXT= ")
+	SendCommandInterface("SetNotify","NAME=ArrDownTxt NOTIFY=1")
+
+end
+
+-- returns 1 if the widget was one of the arrows
+MenuArrow = function( sListName, WidgetName, ActionName, Argument )
+
+	if ( WidgetName ~= "ArrUpTxt" and WidgetName ~= "ArrDownTxt" ) then return 0 end
+	if ( ActionName ~= "Clic" or Argument ~= "1" or MENUSINTERFACE.nSaveSelected == nil ) then return 1 end
+
+	local n = MENUSINTERFACE.nSaveSelected - 1
+	if ( WidgetName == "ArrDownTxt" ) then n = n + 2 end
+	if ( MENUSINTERFACE.tSavesDisplayed[n] == nil ) then return 1 end
+
+	MENUSINTERFACE.nSaveSelected = n
+	SendCommandInterface("SetListSelection","NAME=" .. sListName .. " POS=" .. n-1)
+
+	-- keep the selected row on screen (14 rows fit)
+	local nFirst = tonumber( SendCommandInterface("GetListFirstLine","NAME=" .. sListName) )
+	if ( nFirst ~= nil )
+	then
+		if ( n-1 < nFirst ) then nFirst = n-1 elseif ( n-1 > nFirst + 12 ) then nFirst = n-13 end
+		SendCommandInterface("SetListFirstLine","NAME=" .. sListName .. " POS=" .. nFirst)
+	end
+
+	SelectGameSav( MENUSINTERFACE.tSavesDisplayed[n] )
+	return 1
+
+end
+
+---------------------------------------------------------------------------------------------
+-- credits: left click = next page, Esc / space = exit (engine, QuitIfClick 2); no loop
+---------------------------------------------------------------------------------------------
+CREDITS_PAGES = 10
+CREDITS_TIME  = 12      -- seconds on a page without clicks
+
+CreditsStart = function()
+
+	nCreditsPage = 1
+	nCreditsTime = clock()
+	nCreditsPrev = 1        -- the click that opened the credits is still down
+
+end
+
+CreditsUpdate = function()
+
+	local bDown = 0
+	if ( And( GetInputEvent(), 4 ) ~= 0 ) then bDown = 1 end
+	local bNext = 0
+	if ( bDown == 1 and nCreditsPrev == 0 ) then bNext = 1 end
+	nCreditsPrev = bDown
+	if ( clock() - nCreditsTime > CREDITS_TIME ) then bNext = 1 end
+
+	if ( bNext == 1 and nCreditsPage < CREDITS_PAGES )
+	then
+		nCreditsPage = nCreditsPage + 1
+		nCreditsTime = clock()
+		SendCommandInterface( "DisplayPage", tostring( nCreditsPage ) )
+	end
+
+end
+
+-- one line at the bottom of every page: "Click - next, Esc - exit"
+CreditsHint = function()
+
+	SendCommandInterface("SetTextColor","R=255 G=255 B=255")
+	SendCommandInterface("AddText","NAME=Hint X=262 Y=738 T=-1 ID=3904 W=500 H=26 F=8")
+
+end
